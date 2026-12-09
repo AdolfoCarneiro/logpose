@@ -10,7 +10,6 @@ Exec=@BIN@ %U
 Icon=logpose
 Terminal=false
 StartupNotify=true
-StartupWMClass=logpose
 Categories=Network;WebBrowser;
 MimeType=application/pdf;application/xhtml+xml;text/html;text/xml;x-scheme-handler/http;x-scheme-handler/https;
 Keywords=web;browser;internet;navegador;
