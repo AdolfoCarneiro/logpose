@@ -21,7 +21,7 @@ import { setupContainerEditor } from "./container-editor.js";
 import { dropTab, joinWindow } from "./split-drop.js";
 import { windowAt, chromeWindowFor, zonesFor, partnerFor } from "./drag-model.js";
 import { iconChoices } from "./icons-model.js";
-import { nextGroupName, strayTab, sessionFixes, splitsOf } from "./containers-model.js";
+import { nextGroupName, strayTab, sessionFixes, splitsOf, addressPending } from "./containers-model.js";
 import { setupDownloads } from "./downloads.js";
 import { setupPins } from "./pins.js";
 import { setupPlayer } from "./player.js";
@@ -819,9 +819,29 @@ async function blankTab(spaceId, active) {
 
 // aba aberta por fora da barra (Chromium, outro app) cai nos cookies do
 // perfil; num espaço com sessão própria ela é reaberta dentro da sessão
+// espera o endereço da aba chegar (ou desistir em 2 s); null se ela fechou
+function withAddress(tab) {
+  if (!addressPending(tab)) return Promise.resolve(tab);
+  return new Promise((resolve) => {
+    const done = (value) => {
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const onUpdated = (id, _info, updated) => {
+      if (id === tab.id && !addressPending(updated)) done(updated);
+    };
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    const timer = setTimeout(() => chrome.tabs.get(tab.id).then(done, () => done(null)), 2000);
+    chrome.tabs.get(tab.id).then((now) => { if (!addressPending(now)) done(now); }, () => done(null));
+  });
+}
+
 async function straysFromSession(tab) {
   const session = currentSession();
   if (!session) return false;
+  tab = await withAddress(tab);
+  if (!tab) return true;
   await containers.load();
   if (!strayTab(tab, session, containers.sessionOfTab(tab.id), chrome.runtime.getURL("newtab.html"))) return false;
   const id = await reseat(tab, session);

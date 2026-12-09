@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   loadContainers, createContainer, updateContainer, deleteContainer, membership, slug, DEFAULT_CONTAINERS,
-  addPage, removePage, updatePage, findPage, toggleGroup, pageIds, pagesOf, restorePages, pageTitle, nextGroupName, strayTab, sessionFixes, splitsOf,
+  addPage, removePage, updatePage, findPage, toggleGroup, pageIds, pagesOf, restorePages, pageTitle, nextGroupName, strayTab, sessionFixes, splitsOf, addressPending,
 } from "./containers-model.js";
 
 test("sem nada salvo vêm Trabalho e Pessoal; lista salva vazia continua vazia", () => {
@@ -75,6 +75,14 @@ test("aba nova nos cookies do perfil é reaberta na sessão do espaço", () => {
   assert.equal(strayTab({ url: "https://claude.ai/" }, "trabalho", "outro", ntp), false);
   assert.equal(strayTab({ url: "https://claude.ai/" }, "", "", ntp), false);
   assert.equal(strayTab({ url: "chrome://settings/" }, "trabalho", "", ntp), false);
+});
+
+test("aba aberta por link de outra janela nasce sem endereço: espera ele antes de reabrir", () => {
+  assert.equal(addressPending({ url: "" }), true);
+  assert.equal(addressPending({ url: "", pendingUrl: "" }), true);
+  assert.equal(addressPending({}), true);
+  assert.equal(addressPending({ url: "", pendingUrl: "https://claude.ai/" }), false);
+  assert.equal(addressPending({ url: "chrome://newtab/" }), false);
 });
 
 test("aba fora da sessão do espaço: vai pro espaço da sessão dela ou é reaberta", () => {

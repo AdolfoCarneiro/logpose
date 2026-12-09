@@ -115,6 +115,12 @@ function reopenable(tab, newTabUrl) {
   return url === "" || /^https?:/.test(url) || /^chrome:\/\/newtab\/?$/.test(url) || (newTabUrl !== "" && url.startsWith(newTabUrl));
 }
 
+// aba que um link de outra janela (um app, um pop-up) abriu ainda não tem
+// endereço quando nasce: reaberta assim, virava uma aba vazia e o link sumia
+export function addressPending(tab) {
+  return !tab.url && !tab.pendingUrl;
+}
+
 // aba nova que nasceu fora da sessão do espaço (aba vazia aberta pelo
 // Chromium, link vindo de outro app): tem que ser reaberta dentro dela
 export function strayTab(tab, session, tabSession, newTabUrl = "") {
