@@ -1,6 +1,7 @@
 import { glyph } from "./kurobe/icons.mjs";
 import { recentTabs, step } from "./switcher-model.js";
 import { painted } from "./motion.js";
+import { readSpaces } from "./spaces-store.js";
 
 const tiles = document.getElementById("tiles");
 const caption = document.getElementById("caption");
@@ -63,9 +64,9 @@ async function start(direction) {
   const win = await chrome.windows.getLastFocused();
   tabs = recentTabs(await chrome.tabs.query({ windowId: win.id }));
   if (tabs.length < 2) return close();
-  const stored = await chrome.storage.local.get("spaces");
-  spaces = { spaces: stored.spaces?.spaces ?? [], tabSpace: stored.spaces?.tabSpace ?? {} };
-  currentSpace = stored.spaces?.active?.[win.id] ?? spaces.spaces[0]?.id ?? null;
+  const stored = await readSpaces(win.incognito);
+  spaces = { spaces: stored?.spaces ?? [], tabSpace: stored?.tabSpace ?? {} };
+  currentSpace = stored?.active?.[win.id] ?? spaces.spaces[0]?.id ?? null;
   selected = direction > 0 ? 1 : tabs.length - 1;
   tiles.replaceChildren(...tabs.map(tile));
   document.title = "Log Pose";

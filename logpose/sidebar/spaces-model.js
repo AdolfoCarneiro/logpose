@@ -21,6 +21,27 @@ export function createSpace(state, { name, icon, color }) {
   return { ...state, spaces: [...state.spaces, { id, name: clean, icon: icon || "circle", color: color ?? null, session: id }] };
 }
 
+// janela anônima: nada dos espaços do perfil. O primeiro usa os cookies comuns da
+// anônima; cada espaço criado depois tem os seus
+export function privateState() {
+  return { ...initialState(), spaces: [{ id: "anonima", name: "Anônima", icon: "venetian-mask", color: null, session: "" }] };
+}
+
+// a sessão nunca se repete: um espaço apagado e criado de novo com o mesmo nome
+// não volta com os logins do antigo
+export function createPrivateSpace(state, options) {
+  const next = createSpace(state, options);
+  const { id } = next.spaces.at(-1);
+  return updateSpace(next, id, { session: `anon-${crypto.randomUUID()}` });
+}
+
+export function nextPrivateName(state) {
+  const names = new Set(state.spaces.map((s) => s.name));
+  let n = state.spaces.length + 1;
+  while (names.has(`Perfil ${n}`)) n++;
+  return `Perfil ${n}`;
+}
+
 export function renameSpace(state, id, name) {
   const clean = (name ?? "").trim();
   if (!clean) throw new Error("nome vazio");

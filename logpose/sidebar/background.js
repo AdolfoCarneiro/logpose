@@ -4,6 +4,7 @@ import { cleanUrl, markdownLink } from "./link-model.js";
 import { toMap } from "./shortcuts-model.js";
 import { peekTabs } from "./peek-model.js";
 import { shouldAutoPip } from "./player-model.js";
+import { PRIVATE_KEY } from "./spaces-store.js";
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 chrome.downloads.setUiOptions({ enabled: false }).catch(() => {});
@@ -141,6 +142,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "copy-link" && msg.tabId) copyLink(msg.tabId, msg.format);
   if (msg?.type === "links") applyLinks();
+});
+
+// fechou a última janela anônima: os espaços dela somem (os cookies já foram com ela)
+chrome.windows.onRemoved.addListener(async () => {
+  if (!(await chrome.windows.getAll()).some((w) => w.incognito)) chrome.storage.session.remove(PRIVATE_KEY);
 });
 
 chrome.tabs.onActivated.addListener(autoPip);

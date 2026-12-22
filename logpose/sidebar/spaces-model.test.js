@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   initialState, createSpace, renameSpace, deleteSpace, assignTab, forgetTab,
-  spaceOfTab, visibleTabs, setActive, activeSpace, neighborSpace, rememberTab, updateSpace, snapshot, restore, rekeyTab, setTitle,
+  spaceOfTab, visibleTabs, setActive, activeSpace, neighborSpace, rememberTab, updateSpace, snapshot, restore, rekeyTab, setTitle, privateState, createPrivateSpace, nextPrivateName,
 } from "./spaces-model.js";
 
 const tabs = [
@@ -192,4 +192,31 @@ test("aba reaberta leva espaço, nome e o posto de última aba pro id novo", () 
   s = rekeyTab(s, 4, 9);
   assert.deepEqual([s.tabSpace, s.tabTitle, s.lastTab], [{ 9: "pessoal" }, { 9: "Caixa" }, { pessoal: 9 }]);
   assert.deepEqual(rekeyTab(s, 1, 2).tabSpace, { 9: "pessoal" });
+});
+
+test("anônima começa com um espaço só, sem nada do perfil", () => {
+  const s = privateState();
+  assert.deepEqual(s.spaces.map((x) => [x.name, x.session]), [["Anônima", ""]]);
+  assert.deepEqual(s.tabSpace, {});
+});
+
+test("espaço anônimo tem sessão própria que nunca se repete, nem apagando e criando de novo", () => {
+  let s = privateState();
+  s = createPrivateSpace(s, { name: "Perfil 2", icon: "user", color: null });
+  const first = s.spaces[1];
+  assert.ok(first.session);
+  s = deleteSpace(s, first.id);
+  s = createPrivateSpace(s, { name: "Perfil 2", icon: "user", color: null });
+  assert.equal(s.spaces[1].name, "Perfil 2");
+  assert.notEqual(s.spaces[1].session, first.session);
+  assert.throws(() => createPrivateSpace(s, { name: " " }));
+});
+
+test("sugestão de nome pro próximo espaço anônimo pula os que já existem", () => {
+  let s = privateState();
+  assert.equal(nextPrivateName(s), "Perfil 2");
+  s = createPrivateSpace(s, { name: "Perfil 2" });
+  s = createPrivateSpace(s, { name: "Perfil 3" });
+  s = deleteSpace(s, s.spaces[1].id);
+  assert.equal(nextPrivateName(s), "Perfil 4");
 });

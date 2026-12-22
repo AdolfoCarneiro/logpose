@@ -51,3 +51,9 @@ test("arquivo mais novo primeiro, com limite", () => {
   assert.equal(merged.length, 4);
   assert.equal(merged[0].url, "https://n.dev/");
 });
+
+test("aba anônima dorme mas nunca vai pro arquivo", () => {
+  const now = 100 * 3600 * 1000;
+  const tab = { id: 1, url: "https://a.com/", lastAccessed: 1, active: false, incognito: true };
+  assert.deepEqual(plan([tab], now, { sleepAfterMinutes: 30, archiveAfterHours: 12 }), { sleep: [1], archive: [] });
+});

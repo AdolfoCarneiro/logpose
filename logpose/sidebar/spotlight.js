@@ -1,3 +1,4 @@
+import { readSpaces } from "./spaces-store.js";
 import { mayHaveKeyword, suggestions, scoped } from "./spotlight-model.js";
 import { displayUrl, loadSettings } from "./settings-model.js";
 import { loadAliases, parseAlias, findAlias, aliasName, aliasUrl } from "./aliases-model.js";
@@ -214,8 +215,10 @@ function resolve(text) {
 
 async function createTab(url) {
   const windowId = target?.windowId;
-  const { spaces } = await chrome.storage.local.get("spaces");
-  const container = logposePrivate && spaces?.spaces && !target?.incognito ? sessionOf(withSessions({ active: {}, ...spaces }), windowId) : "";
+  const incognito = Boolean(target?.incognito);
+  const spaces = await readSpaces(incognito);
+  const state = { active: {}, ...spaces };
+  const container = logposePrivate && spaces?.spaces ? sessionOf(incognito ? state : withSessions(state), windowId) : "";
   if (container) return call("createTab", { windowId, container, url, active: true });
   return (await chrome.tabs.create({ url, windowId })).id;
 }

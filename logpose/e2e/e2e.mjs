@@ -316,6 +316,85 @@ const TESTS = [
       await sleep(800);
     }
   }],
+  ["janela anônima: espaços temporários, cada um com os seus cookies", async () => {
+    const anonBar = async (expression) => {
+      const found = await runAll((t) => t.url.startsWith(`chrome-extension://${EXT}/sidebar.html`), `(async () => document.body.classList.contains("incognito") ? { value: await (${expression}) } : null)()`);
+      return found.find(Boolean)?.value;
+    };
+    const names = () => anonBar(`[...document.querySelectorAll("#spaces .space:not(.space--add)")].map((b) => b.title)`);
+    const openAnon = async () => {
+      const id = await worker("chrome.windows.create({ incognito: true, focused: true }).then((w) => w.id)");
+      await sleep(3500);
+      return id;
+    };
+    const pick = async (name) => {
+      await anonBar(`document.querySelector('#spaces .space[title="${name}"]').click()`);
+      await sleep(1200);
+    };
+    const create = async () => {
+      await anonBar(`document.querySelector("#spaces .space--add").click()`);
+      await sleep(300);
+      await anonBar(`document.getElementById("space-form").requestSubmit()`);
+      await sleep(2500);
+    };
+    const normal = await worker(`chrome.storage.local.get("spaces").then(({ spaces }) => JSON.stringify(spaces.spaces))`);
+    let win = await openAnon();
+    const active = () => worker(`chrome.tabs.query({ windowId: ${win}, active: true }).then(([t]) => t)`);
+    const cookie = (url, expression = "document.cookie") => page(url, expression);
+    try {
+      expect(JSON.stringify(await names()) === '["Anônima"]', `a anônima não começou com um espaço só (${JSON.stringify(await names())})`);
+      const urls = [];
+      for (let n = 1; n <= 4; n++) {
+        if (n > 1) await create();
+        const url = `https://example.com/?perfil=${n}`;
+        urls.push(url);
+        // a aba do Ctrl+T tem que nascer na sessão do espaço
+        const last = (await active()).id;
+        key("t", "ctrl");
+        const blank = await until(active, (t) => t.id !== last && t.status === "complete");
+        expect(blank.id !== last, `o Ctrl+T não abriu aba no espaço ${n}`);
+        await sleep(500);
+        await worker(`chrome.tabs.update(${blank.id}, { url: "${url}" }).then(() => 1)`);
+        const tab = await until(active, (t) => t.url === url && t.status === "complete", 8000);
+        expect(tab.url === url, `o espaço ${n} não abriu a página (${tab.url})`);
+        await sleep(800);
+        const before = await cookie(url);
+        expect(before === "", `o espaço ${n} nasceu com cookies de outro (${before})`);
+        await cookie(url, `document.cookie = "login=${n}; path=/"; localStorage.setItem("login", "${n}"); 1`);
+      }
+      expect(JSON.stringify(await names()) === '["Anônima","Perfil 2","Perfil 3","Perfil 4"]', `espaços errados (${JSON.stringify(await names())})`);
+      for (const [i, url] of urls.entries()) {
+        const got = await cookie(url, `document.cookie + "|" + localStorage.getItem("login")`);
+        expect(got === `login=${i + 1}|${i + 1}`, `o espaço ${i + 1} perdeu o login dele (${got})`);
+      }
+      // link que abre em outra aba continua logado no mesmo espaço
+      await pick("Perfil 3");
+      await page(urls[2], `(() => { const a = document.createElement("a"); a.href = "https://example.com/?filha"; a.target = "_blank"; document.body.append(a); a.click(); return 1; })()`, true);
+      await until(active, (t) => t.url.endsWith("?filha") && t.status === "complete", 8000);
+      await sleep(800);
+      const child = await cookie("https://example.com/?filha");
+      expect(child === "login=3", `o link aberto do Perfil 3 saiu da sessão (${child})`);
+      expect(await page(HOME, "document.cookie") === "", "um cookie da anônima foi parar na janela normal");
+      const disk = await worker("chrome.storage.local.get(null).then((all) => JSON.stringify(all))");
+      expect(!disk.includes("Perfil 3") && !disk.includes("?perfil="), "um espaço da anônima foi gravado no disco");
+      expect(await worker(`chrome.storage.local.get("spaces").then(({ spaces }) => JSON.stringify(spaces.spaces))`) === normal, "os espaços do perfil mudaram");
+      // apagar o espaço fecha as abas dele
+      await anonBar(`document.querySelector('#spaces .space[title="Perfil 3"]').dispatchEvent(new MouseEvent("contextmenu", { cancelable: true, bubbles: true }))`);
+      await anonBar(`document.querySelector('[data-space-action="delete"]').click()`);
+      await sleep(1500);
+      expect(!(await names()).includes("Perfil 3"), "o espaço apagado continua na barra");
+      const left = await worker(`chrome.tabs.query({ windowId: ${win} }).then((tabs) => tabs.map((t) => t.url))`);
+      expect(!left.some((u) => u.endsWith("?filha") || u.endsWith("perfil=3")), `as abas do espaço apagado ficaram (${left})`);
+      // fechou a janela: a próxima começa limpa
+      await worker(`chrome.windows.remove(${win}).then(() => 1)`);
+      await sleep(1500);
+      win = await openAnon();
+      expect(JSON.stringify(await names()) === '["Anônima"]', `os espaços sobreviveram à janela (${JSON.stringify(await names())})`);
+    } finally {
+      await worker(`chrome.windows.remove(${win}).then(() => 1).catch(() => 1)`);
+      await sleep(800);
+    }
+  }],
   ["o Esc fecha as Configurações e volta pra aba de antes", async () => {
     const before = (await activeTab()).id;
     const settings = await worker(`chrome.tabs.create({ url: "chrome://settings/" }).then((t) => t.id)`);

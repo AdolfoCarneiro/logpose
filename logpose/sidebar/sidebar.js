@@ -4,7 +4,9 @@ import {
   initialState, createSpace, renameSpace, deleteSpace, assignTab, forgetTab,
   visibleTabs, setActive, activeSpace, neighborSpace, rememberTab, updateSpace, snapshot, restore, spaceOfTab, sessionOf, sessionOfSpace, withSessions,
   storeSnapshot, pickSnapshot, forgetSnapshot, reopenedSpace, setTitle, rekeyTab,
+  privateState, createPrivateSpace, nextPrivateName,
 } from "./spaces-model.js";
+import { PRIVATE_KEY, readSpaces, writeSpaces } from "./spaces-store.js";
 import { glyph } from "./kurobe/icons.mjs";
 import { createTabList } from "./tab-list.js";
 import { ISLAND_COLORS, ISLAND_ORDER, COLOR_NAMES, groupColorOf, nextColor, islandLabel, neighborOutside, dropTarget, strayTabs } from "./islands-model.js";
@@ -119,14 +121,15 @@ function queueSnapshot() {
 
 async function saveSpaces() {
   const { spaces: list, active, lastTab, tabSpace, tabTitle } = spaces;
-  await chrome.storage.local.set({ spaces: { spaces: list, active, lastTab, tabSpace, tabTitle } });
+  await writeSpaces(incognito, { spaces: list, active, lastTab, tabSpace, tabTitle });
+  if (incognito) return;
   await saveSnapshot();
   await pins.save();
   await groups.persist();
 }
 
 function currentSession() {
-  return containers.available && !incognito ? sessionOf(spaces, windowId) : "";
+  return containers.available ? sessionOf(spaces, windowId) : "";
 }
 
 async function moveTabToSpace(tabId, spaceId) {
@@ -135,7 +138,7 @@ async function moveTabToSpace(tabId, spaceId) {
 }
 
 async function intoSession(tabId, spaceId) {
-  if (!containers.available || incognito) return tabId;
+  if (!containers.available) return tabId;
   const session = sessionOfSpace(spaces, spaceId);
   await containers.load();
   if (containers.sessionOfTab(tabId) === session) return tabId;
@@ -168,7 +171,7 @@ async function reseat(tab, session) {
 // aba do espaço fora da sessão dele (restaurada, acordada do sono, vinda da
 // janelinha): vai pro espaço da sessão dela ou é reaberta na sessão certa
 async function fixSessions(tabs) {
-  if (!containers.available || incognito) return 0;
+  if (!containers.available) return 0;
   await containers.load();
   const { move, reopen } = sessionFixes(tabs.filter((t) => !reseated.has(t.id) && !reseating.has(t.id)), {
     sessionOfTab: (id) => containers.sessionOfTab(id),
@@ -369,7 +372,7 @@ async function closeTabs(ids) {
   if (!ids.length) return;
   tabList.clearSelection();
   await chrome.tabs.remove(ids);
-  toast(ids.length === 1 ? "1 aba fechada" : `${ids.length} abas fechadas`, { label: "Desfazer", run: () => restoreClosed(ids.length) });
+  toast(ids.length === 1 ? "1 aba fechada" : `${ids.length} abas fechadas`, incognito ? undefined : { label: "Desfazer", run: () => restoreClosed(ids.length) });
 }
 
 async function closeAround(tabId, pick) {
@@ -594,8 +597,8 @@ function applySpaceColor() {
 
 function renderSpaces() {
   const current = activeSpace(spaces, windowId);
-  spaceTitle.querySelector(".k-icon").textContent = glyph(incognito ? "venetian-mask" : current.icon);
-  spaceTitle.querySelector(".name").textContent = incognito ? "Anônima" : current.name;
+  spaceTitle.querySelector(".k-icon").textContent = glyph(current.icon);
+  spaceTitle.querySelector(".name").textContent = current.name;
   const buttons = spaces.spaces.map((space) => {
     const button = document.createElement("button");
     button.className = "space k-state" + (space.id === current.id ? " space--active" : "");
@@ -677,9 +680,9 @@ function openSpaceMenu(spaceId, anchor) {
 
 function openSpaceForm(space = null) {
   spaceForm.dataset.editing = space?.id ?? "";
-  spaceForm.querySelector("input[name=name]").value = space?.name ?? "";
+  spaceForm.querySelector("input[name=name]").value = space?.name ?? (incognito ? nextPrivateName(spaces) : "");
   const icons = spaceForm.querySelector(".icons");
-  const current = space?.icon ?? "house";
+  const current = space?.icon ?? (incognito ? "user" : "house");
   icons.replaceChildren(...iconChoices(current).map((name) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -691,6 +694,8 @@ function openSpaceForm(space = null) {
     return b;
   }));
   const colors = spaceForm.querySelector(".colors");
+  // na anônima cada espaço novo já vem com uma cor, pra não confundir os logins
+  const picked = space ? space.color ?? null : incognito ? SPACE_COLORS[spaces.spaces.length % SPACE_COLORS.length] : null;
   colors.replaceChildren(...SPACE_COLORS.map((color) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -698,16 +703,18 @@ function openSpaceForm(space = null) {
     b.title = color ? color : "Cor do tema do sistema";
     if (color) b.style.background = color;
     b.dataset.value = color ?? "";
-    b.setAttribute("aria-pressed", String(color === (space?.color ?? null)));
+    b.setAttribute("aria-pressed", String(color === picked));
     b.onclick = () => { for (const x of colors.children) x.setAttribute("aria-pressed", String(x === b)); pop(b); };
     return b;
   }));
   const session = spaceForm.querySelector(".space-session");
   const own = !space || Boolean(space.session);
-  session.hidden = !containers.available || incognito;
-  session.querySelector(".space-session__text").textContent = own ? "Sessão própria: logins e cookies separados dos outros espaços." : "Sessão principal do navegador.";
+  session.hidden = !containers.available;
+  session.querySelector(".space-session__text").textContent = incognito
+    ? (own ? "Temporário: logins e cookies só deste espaço, apagados ao fechar a janela anônima." : "Usa os cookies comuns da janela anônima, apagados ao fechar.")
+    : own ? "Sessão própria: logins e cookies separados dos outros espaços." : "Sessão principal do navegador.";
   const clear = document.getElementById("space-clear");
-  clear.hidden = !space?.session;
+  clear.hidden = !space?.session || incognito;
   clear.disabled = false;
   clear.textContent = "Limpar dados";
   clear.onclick = async () => {
@@ -717,7 +724,9 @@ function openSpaceForm(space = null) {
   };
   paintIcons(spaceForm);
   spaceForm.hidden = false;
-  spaceForm.querySelector("input[name=name]").focus();
+  const field = spaceForm.querySelector("input[name=name]");
+  field.focus();
+  if (incognito && !space) field.select();
 }
 
 spaceForm.addEventListener("click", (e) => e.stopPropagation());
@@ -734,7 +743,7 @@ spaceForm.addEventListener("submit", async (e) => {
       await saveSpaces();
       render();
     } else {
-      spaces = createSpace(spaces, { name, icon, color });
+      spaces = (incognito ? createPrivateSpace : createSpace)(spaces, { name, icon, color });
       await saveSpaces();
       await switchSpace(spaces.spaces.at(-1).id, 1);
     }
@@ -745,12 +754,24 @@ spaceForm.addEventListener("submit", async (e) => {
 });
 document.getElementById("space-cancel").onclick = () => { spaceForm.hidden = true; };
 
+// espaço temporário: as abas fecham com ele (noutro espaço, abririam sem o login)
+async function discardSpace(id) {
+  if (activeSpace(spaces, windowId).id === id) await switchSpace(spaces.spaces.find((s) => s.id !== id).id, -1);
+  const gone = Object.entries(spaces.tabSpace).filter(([, s]) => s === id).map(([tab]) => Number(tab));
+  spaces = deleteSpace(spaces, id);
+  for (const tab of gone) spaces = forgetTab(spaces, tab);
+  await saveSpaces();
+  for (const tab of gone) await chrome.tabs.remove(tab).catch(() => {});
+  render();
+}
+
 for (const item of spaceMenu.querySelectorAll("[data-space-action]")) {
   item.onclick = async () => {
     spaceMenu.hidden = true;
     const space = spaces.spaces.find((s) => s.id === menuSpaceId);
     if (!space) return;
     if (item.dataset.spaceAction === "edit") openSpaceForm(space);
+    if (item.dataset.spaceAction === "delete" && incognito && spaces.spaces.length > 1) return discardSpace(space.id);
     if (item.dataset.spaceAction === "delete" && spaces.spaces.length > 1) {
       const moving = Object.entries(spaces.tabSpace).filter(([, id]) => id === space.id).map(([id]) => Number(id));
       spaces = deleteSpace(spaces, space.id);
@@ -816,7 +837,7 @@ document.getElementById("new-tab").onclick = newTabPage;
 let groupTab = null;
 
 async function blankTab(spaceId, active) {
-  const session = containers.available && !incognito ? sessionOfSpace(spaces, spaceId) : "";
+  const session = containers.available ? sessionOfSpace(spaces, spaceId) : "";
   return session ? containers.open({ container: session, active }) : (await chrome.tabs.create({ windowId, active })).id;
 }
 
@@ -878,7 +899,7 @@ chrome.tabs.onRemoved.addListener((tabId) => { if (groupTab?.id === tabId) group
 document.getElementById("new-tab").oncontextmenu = (e) => {
   e.preventDefault();
   const others = spaces.spaces.filter((s) => s.id !== activeSpace(spaces, windowId).id);
-  if (!others.length || incognito) return;
+  if (!others.length) return;
   showMenu([
     { heading: "Nova aba no espaço" },
     ...others.map((space) => ({ icon: space.icon, label: space.name, action: () => newTabInSpace(space.id) })),
@@ -887,16 +908,17 @@ document.getElementById("new-tab").oncontextmenu = (e) => {
 async function reopen(entries) {
   for (const entry of entries) {
     const space = spaces.spaces.some((s) => s.id === entry.space) ? entry.space : activeSpace(spaces, windowId).id;
-    const session = containers.available && !incognito ? sessionOfSpace(spaces, space) : "";
+    const session = containers.available ? sessionOfSpace(spaces, space) : "";
     const id = session ? await containers.open({ url: entry.url, container: session, active: false }) : (await chrome.tabs.create({ url: entry.url, windowId, active: false })).id;
     await moveTabToSpace(id, space);
   }
   render();
 }
 
-// só página da web vai pro arquivo (nova aba e páginas internas não reabrem)
+// só página da web vai pro arquivo (nova aba e páginas internas não reabrem), e
+// nunca uma anônima: o arquivo fica no disco
 function archivable(tab) {
-  return /^https?:\/\//.test(tab.url || "");
+  return !tab.incognito && /^https?:\/\//.test(tab.url || "");
 }
 
 async function archiveTabs(tabs, reason) {
@@ -914,7 +936,8 @@ async function clearableTabs() {
 
 async function clearToday() {
   const tabs = await clearableTabs();
-  if (tabs.length) archiveTabs(tabs, "clear");
+  if (incognito) await chrome.tabs.remove(tabs.map((t) => t.id));
+  else if (tabs.length) archiveTabs(tabs, "clear");
 }
 
 const clearButton = document.getElementById("clear-today");
@@ -1207,6 +1230,7 @@ chrome.logposePrivate?.onShortcut?.addListener((command, w) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === (incognito ? "session" : "local")) mergeSpaces(changes[incognito ? PRIVATE_KEY : "spaces"]?.newValue);
   if (area !== "local") return;
   if (changes.settings) {
     settings = loadSettings(changes.settings.newValue);
@@ -1215,18 +1239,19 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.lastArchived?.newValue) announceArchived(changes.lastArchived.newValue);
   if (changes.containers) render();
-  if (changes.spaces?.newValue) {
-    const saved = changes.spaces.newValue;
-    spaces = {
-      ...spaces,
-      spaces: saved.spaces,
-      active: { ...saved.active, [windowId]: spaces.active[windowId] ?? saved.active[windowId] },
-      lastTab: saved.lastTab,
-      tabSpace: { ...saved.tabSpace, ...spaces.tabSpace },
-    };
-    render();
-  }
 });
+
+function mergeSpaces(saved) {
+  if (!saved) return;
+  spaces = {
+    ...spaces,
+    spaces: saved.spaces,
+    active: { ...saved.active, [windowId]: spaces.active[windowId] ?? saved.active[windowId] },
+    lastTab: saved.lastTab,
+    tabSpace: { ...saved.tabSpace, ...spaces.tabSpace },
+  };
+  render();
+}
 
 function applySettings() {
   document.body.classList.toggle("compact", settings.density === "compact");
@@ -1262,8 +1287,18 @@ incognito = currentWindow.incognito;
 document.body.classList.toggle("incognito", incognito);
 await restoreCrashedSession();
 settings = loadSettings((await chrome.storage.local.get("settings")).settings);
-const stored = await chrome.storage.local.get(["spaces", "spaceSnapshot"]);
-if (stored.spaces?.spaces?.length) spaces = withSessions({ ...initialState(), ...stored.spaces, tabSpace: stored.spaces.tabSpace ?? {}, tabTitle: stored.spaces.tabTitle ?? {} });
+const stored = { spaces: await readSpaces(incognito), ...(incognito ? {} : await chrome.storage.local.get("spaceSnapshot")) };
+// a primeira janela anônima começa do zero; as outras dividem os espaços com ela,
+// porque os cookies da anônima também são os mesmos em todas
+if (incognito) {
+  const open = (await chrome.windows.getAll()).filter((w) => w.incognito).map((w) => String(w.id));
+  if (!open.some((id) => id in (stored.spaces?.active ?? {}))) stored.spaces = null;
+}
+if (incognito) spaces = privateState();
+if (stored.spaces?.spaces?.length) {
+  spaces = { ...spaces, ...stored.spaces, tabSpace: stored.spaces.tabSpace ?? {}, tabTitle: stored.spaces.tabTitle ?? {} };
+  if (!incognito) spaces = withSessions(spaces);
+}
 const windowTabs = await chrome.tabs.query({ windowId });
 const liveTabs = new Set((await chrome.tabs.query({})).map((t) => String(t.id)));
 const liveWindows = new Set((await chrome.windows.getAll()).map((w) => String(w.id)));
@@ -1282,12 +1317,14 @@ if (!windowTabs.some((t) => spaces.tabSpace[t.id])) {
     await chrome.storage.local.set({ spaceSnapshot: forgetSnapshot((await chrome.storage.local.get("spaceSnapshot")).spaceSnapshot, picked.key) });
   }
 }
+// aba destacada de outra janela anônima: a janela nova abre no espaço dela
+if (incognito && !(windowId in spaces.active)) spaces = setActive(spaces, windowId, reopenedSpace(spaces, windowTabs, null));
 for (const tab of windowTabs) {
   if (!spaces.tabSpace[tab.id]) spaces = assignTab(spaces, tab.id, activeSpace(spaces, windowId).id);
 }
 await pins.load(await chrome.tabs.query({ windowId }));
 await containers.load();
-await groups.load(await chrome.tabs.query({ windowId }));
+if (!incognito) await groups.load(await chrome.tabs.query({ windowId }));
 await fixSessions(await chrome.tabs.query({ windowId }));
 for (const tab of await chrome.tabs.query({ windowId, pinned: true })) {
   await chrome.tabs.update(tab.id, { pinned: false });
