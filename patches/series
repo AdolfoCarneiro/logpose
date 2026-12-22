@@ -71,3 +71,5 @@ logpose/ui/extension-popup-api.patch
 logpose/ui/last-tab-keeps-window.patch
 logpose/ui/discard-keeps-tab.patch
 logpose/ui/new-tab-typed-text.patch
+logpose/ui/incognito-new-tab.patch
+logpose/ui/sidebar-reveal-delay.patch

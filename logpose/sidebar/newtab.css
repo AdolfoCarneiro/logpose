@@ -21,6 +21,8 @@ body {
 .hello__text { flex: 1; min-width: 0; }
 .hello__greeting { margin: 0; font-size: clamp(44px, 7vw, 76px); line-height: 1; letter-spacing: -0.02em; font-variation-settings: "MONO" 0, "CASL" 1, "wght" 900, "slnt" 0, "CRSV" 1; }
 .hello__date { margin: 8px 0 0; color: var(--k-color-primary); font-size: 18px; }
+.hello__note { margin: 16px 0 0; max-width: 60ch; color: var(--k-color-on-surface-variant); }
+.hello__note[hidden] { display: none; }
 .now { display: flex; align-items: center; gap: 12px; padding: 12px 20px 12px 14px; border-radius: var(--k-shape-full); background: var(--k-color-surface-container); }
 .now[hidden] { display: none; }
 .now__icon { font-size: 34px; color: var(--k-color-primary); }

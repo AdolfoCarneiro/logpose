@@ -1,0 +1,42 @@
+Janela anônima com a página de nova aba do Log Pose, com o campo de busca. O Chromium não deixa trocar a nova aba anônima e bloqueia as páginas de extensão nela; a nossa mostra o aviso do modo anônimo e só a busca, sem nada do perfil.
+
+--- a/chrome/browser/extensions/extension_url_overrides.cc
++++ b/chrome/browser/extensions/extension_url_overrides.cc
+@@ -410,6 +410,12 @@
+         extensions::IncognitoInfo::IsSplitMode(extension) &&
+         extensions::util::IsIncognitoEnabled(extension->id(), profile) &&
+         url.host() != chrome::kChromeUINewTabHost;
++    // The Log Pose new tab page has an incognito version of its own, which
++    // says what incognito is and isn't.
++    if (extension->id() == "hncljkmljckjojdjincglklbdihcaeko" &&
++        url.host() == chrome::kChromeUINewTabHost) {
++      incognito_override_allowed = true;
++    }
+     if (profile->IsOffTheRecord() && !incognito_override_allowed) {
+       continue;
+     }
+--- a/extensions/browser/extension_protocols.cc
++++ b/extensions/browser/extension_protocols.cc
+@@ -191,6 +191,13 @@
+   return IncognitoInfo::IsSplitMode(extension);
+ }
+ 
++// The Log Pose new tab page is the one page of a spanning extension that also
++// opens as an incognito tab: it only reads the settings and opens the search.
++bool IsLogPoseNewTabPage(const GURL& url) {
++  return url.host() == "hncljkmljckjojdjincglklbdihcaeko" &&
++         url.path() == "/newtab.html";
++}
++
+ // Returns true if an chrome-extension:// resource should be allowed to load.
+ // Pass true for |is_incognito| only for incognito profiles and not Chrome OS
+ // guest mode profiles.
+@@ -211,7 +218,7 @@
+   const bool is_main_frame =
+       child_id.is_null() &&
+       destination == network::mojom::RequestDestination::kDocument;
+-  if (is_incognito &&
++  if (is_incognito && !(is_main_frame && IsLogPoseNewTabPage(request.url)) &&
+       !ExtensionCanLoadInIncognito(is_main_frame, extension,
+                                    extension_enabled_in_incognito)) {
+     return false;

@@ -112,9 +112,15 @@ export function rekey(live, from, to) {
   return { ...rest, [to]: node };
 }
 
-export function tabOf(live, nodeId) {
-  const entry = Object.entries(live).find(([, node]) => node === nodeId);
+// com `here` (as abas do espaço na janela), só vale a aba que está ali: cada
+// janela e espaço tem a própria aba de uma fixada
+export function tabOf(live, nodeId, here = null) {
+  const entry = Object.entries(live).find(([tab, node]) => node === nodeId && (!here || here.has(Number(tab))));
   return entry ? Number(entry[0]) : null;
+}
+
+export function forgetNode(live, nodeId) {
+  return Object.fromEntries(Object.entries(live).filter(([, node]) => node !== nodeId));
 }
 
 export function pinSnapshot(live, tabs) {

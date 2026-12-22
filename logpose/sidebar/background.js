@@ -109,6 +109,9 @@ async function earlySession() {
 
 function fixEarlyTab(tab) {
   const url = tab.url || tab.pendingUrl || "";
+  // na janela anônima a nossa página também aparece como chrome://newtab/ (a do Chromium se chama
+  // "Nova aba anônima"): recarregar ela perdia o que já tinha sido digitado
+  if (tab.incognito && tab.title === "Nova aba") return;
   if (/^chrome:\/\/newtab\/?$/.test(url)) {
     chrome.tabs.update(tab.id, { url: chrome.runtime.getURL("newtab.html") }).catch(() => {});
   } else if (url.startsWith(chrome.runtime.getURL("")) && tab.status === "complete" && tab.title === url) {

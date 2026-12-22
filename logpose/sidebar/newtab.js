@@ -38,14 +38,22 @@ function el(tag, className, text) {
 const tab = await chrome.tabs.getCurrent();
 const stored = await chrome.storage.local.get(["settings", "shortcuts", "spaces", "pins", "newsCache", "weatherCache", "marketCache"]);
 const settings = loadSettings(stored.settings);
+// na janela anônima a página é só a busca: nada do perfil (fixadas, sites mais
+// visitados) nem pedido de rede (notícias, mercado, tempo)
+const incognito = chrome.extension.inIncognitoContext;
 
 function paintClock() {
   const now = new Date();
   $("greeting").textContent = greeting(now.getHours());
   $("date").textContent = fullDate(now);
 }
-paintClock();
-setInterval(paintClock, 30 * 1000);
+if (incognito) {
+  $("greeting").textContent = "Anônima";
+  $("private-note").hidden = false;
+} else {
+  paintClock();
+  setInterval(paintClock, 30 * 1000);
+}
 
 // o spotlight abre com o que já foi digitado na página (spotlightSeed): enquanto ele não
 // pega o teclado, as teclas seguem caindo aqui e o texto todo vai junto, com o Enter
@@ -115,7 +123,7 @@ async function paintShortcuts() {
     return a;
   }));
 }
-paintShortcuts();
+if (!incognito) paintShortcuts();
 
 async function cached(key, url, parse) {
   const hit = stored[key];
@@ -316,12 +324,12 @@ themePort.onMessage.addListener((msg) => {
   if (msg.type === "location" && settings.newtabCards) paintWeather(msg.location);
 });
 
-if (settings.newtabCards) themePort.postMessage({ type: "location" });
-if (settings.newtabMarket) {
+if (!incognito && settings.newtabCards) themePort.postMessage({ type: "location" });
+if (!incognito && settings.newtabMarket) {
   $("market").hidden = false;
   paintMarket();
 }
-if (settings.newtabNews) {
+if (!incognito && settings.newtabNews) {
   $("news").hidden = false;
   paintNews();
 }

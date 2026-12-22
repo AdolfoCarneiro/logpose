@@ -1,0 +1,63 @@
+Barra lateral recolhida: o mouse tem que ficar um quarto de segundo perto da borda (16 px) pra ela abrir, e quem saiu da janela por ela só abre a barra se a janela continuar com o foco. Passar pra um programa ao lado não abre mais a barra. Trazido do Ranga 0.6.1.
+
+--- a/chrome/browser/ui/views/frame/logpose_sidebar_mode.cc
++++ b/chrome/browser/ui/views/frame/logpose_sidebar_mode.cc
+@@ -171,10 +171,17 @@
+     }
+   }
+ 
++  // Crossing the strip on the way to a window beside this one must not float
++  // the sidebar: the pointer has to stay at the edge for a moment, and a
++  // pointer that left through it only counts while this window keeps the
++  // focus (the window next to it takes the focus when the pointer enters it).
+   void OnMouseEvent(ui::MouseEvent* event) override {
++    if (LogPoseGetSidebarMode(browser_) != LogPoseSidebarMode::kCollapsed) {
++      reveal_.Stop();
++      return;
++    }
+     const bool exited = event->type() == ui::EventType::kMouseExited;
+-    if ((!exited && event->type() != ui::EventType::kMouseMoved) ||
+-        LogPoseGetSidebarMode(browser_) != LogPoseSidebarMode::kCollapsed) {
++    if (!exited && event->type() != ui::EventType::kMouseMoved) {
+       return;
+     }
+     BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_);
+@@ -186,8 +193,22 @@
+     const float side = view->side_panel()->IsRightAligned()
+                            ? size.width() - point.x()
+                            : point.x();
+-    const float reach = exited ? kReach : kLogPoseSidebarEdgeWidth;
++    const float reach = exited ? kReach : kRevealZone;
+     if (side <= reach && side < point.y() && side < size.height() - point.y()) {
++      if (!reveal_.IsRunning()) {
++        reveal_.Start(FROM_HERE, kRevealDelay,
++                      base::BindOnce(&EdgeWatcher::Reveal,
++                                     base::Unretained(this)));
++      }
++    } else {
++      reveal_.Stop();
++    }
++  }
++
++  void Reveal() {
++    BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_);
++    if (view && view->GetWidget() && view->GetWidget()->IsActive() &&
++        LogPoseGetSidebarMode(browser_) == LogPoseSidebarMode::kCollapsed) {
+       LogPoseSetSidebarMode(browser_, LogPoseSidebarMode::kFloating);
+     }
+   }
+@@ -196,11 +217,14 @@
+ 
+  private:
+   static constexpr float kReach = 48;
++  static constexpr float kRevealZone = 16;
++  static constexpr base::TimeDelta kRevealDelay = base::Milliseconds(250);
+ 
+   const raw_ptr<BrowserWindowInterface> browser_;
+   const SessionID::id_type id_;
+   const raw_ptr<aura::Window> root_;
+   raw_ptr<views::FocusManager> focus_;
++  base::OneShotTimer reveal_;
+   base::WeakPtrFactory<EdgeWatcher> weak_factory_{this};
+ };
+ 

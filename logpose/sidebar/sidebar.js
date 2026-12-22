@@ -52,6 +52,7 @@ let sidebarMode = "docked";
 let incognito = false;
 let rightAligned = false;
 let leaveTimer;
+let revealTimer;
 let ready = false;
 let closedIn = null;
 let snapshotTimer;
@@ -65,6 +66,7 @@ const pins = setupPins({
   spaceId: () => activeSpace(spaces, windowId).id,
   assign: (tabId) => moveTabToSpace(tabId, activeSpace(spaces, windowId).id),
   container: () => currentSession(),
+  enabled: () => !incognito,
   changed: () => render(),
 });
 const containerEditor = setupContainerEditor({ popover: document.getElementById("containers-popover") });
@@ -314,7 +316,7 @@ async function tabsMenu(ids, x, y) {
   const tabs = (await Promise.all(ids.map((id) => chrome.tabs.get(id).catch(() => null)))).filter(Boolean);
   showMenu([
     { heading: `${tabs.length} abas selecionadas` },
-    { icon: "pin", label: "Fixar", action: async () => { tabList.clearSelection(); for (const t of tabs) await pins.pinTab(t); } },
+    ...(incognito ? [] : [{ icon: "pin", label: "Fixar", action: async () => { tabList.clearSelection(); for (const t of tabs) await pins.pinTab(t); } }]),
     {
       icon: "external-link",
       label: "Destacar em janela",
@@ -342,7 +344,7 @@ async function tabMenu(item, x, y, selection) {
   const tab = await chrome.tabs.get(item.id).catch(() => null);
   if (!tab) return;
   showMenu([
-    { icon: "pin", label: "Fixar", action: async () => pins.pinTab(await chrome.tabs.get(item.id)) },
+    ...(incognito ? [] : [{ icon: "pin", label: "Fixar", action: async () => pins.pinTab(await chrome.tabs.get(item.id)) }]),
     { icon: "external-link", label: "Destacar em janela", action: () => chrome.windows.create({ tabId: item.id }) },
     ...splitEntries(item),
     { icon: "pencil", label: "Renomear", action: () => tabList.rename(item.id) },
@@ -593,7 +595,7 @@ function applySpaceColor() {
 function renderSpaces() {
   const current = activeSpace(spaces, windowId);
   spaceTitle.querySelector(".k-icon").textContent = glyph(incognito ? "venetian-mask" : current.icon);
-  spaceTitle.querySelector(".name").textContent = incognito ? `${current.name} · anônima` : current.name;
+  spaceTitle.querySelector(".name").textContent = incognito ? "Anônima" : current.name;
   const buttons = spaces.spaces.map((space) => {
     const button = document.createElement("button");
     button.className = "space k-state" + (space.id === current.id ? " space--active" : "");
@@ -626,16 +628,17 @@ function render() {
 }
 
 async function paint() {
-  const all = await chrome.tabs.query({});
-  const tabs = all.filter((t) => t.windowId === windowId);
+  const tabs = await chrome.tabs.query({ windowId });
   await containers.load();
   const kept = keptIds();
-  const visible = visibleTabs(spaces, tabs, windowId).filter((t) => !kept.has(t.id));
+  const inSpace = visibleTabs(spaces, tabs, windowId);
+  const visible = inSpace.filter((t) => !kept.has(t.id));
   const active = tabs.find((t) => t.active);
   const items = toItems(visible, active?.id, (t) => spaces.tabTitle[t.id] || bookmarkTitles.get(t.url) || "");
-  pins.render(new Map(all.map((t) => [t.id, t])), active?.id);
+  const here = new Map(inSpace.map((t) => [t.id, t]));
+  pins.render(here, active?.id);
   if (incognito) document.getElementById("groups").hidden = true;
-  else groups.render(new Map(all.map((t) => [t.id, t])), active?.id);
+  else groups.render(here, active?.id);
   islandList = await chrome.tabGroups.query({ windowId }).catch(() => []);
   shownItems = items.filter((i) => !i.pinned);
   const islands = new Map(islandList.filter((g) => shownItems.some((i) => i.group === g.id)).map((g) => [g.id, { title: g.title ?? "", color: g.color, collapsed: g.collapsed, count: shownItems.filter((i) => i.group === g.id).length }]));
@@ -1156,13 +1159,15 @@ chrome.logposePrivate?.onSidebarModeChanged?.addListener((mode, w) => {
   if (w === windowId) paintSidebarMode(mode);
 });
 document.documentElement.addEventListener("mouseleave", (e) => {
+  clearTimeout(revealTimer);
   if (sidebarMode !== "floating" || (rightAligned ? e.clientX >= innerWidth - 8 : e.clientX <= 8)) return;
   clearTimeout(leaveTimer);
   leaveTimer = setTimeout(() => { if (sidebarMode === "floating") setSidebarMode("collapsed"); }, 350);
 });
 document.documentElement.addEventListener("mouseenter", () => {
   clearTimeout(leaveTimer);
-  if (sidebarMode === "collapsed") setSidebarMode("floating");
+  clearTimeout(revealTimer);
+  if (sidebarMode === "collapsed") revealTimer = setTimeout(() => { if (sidebarMode === "collapsed") setSidebarMode("floating"); }, 250);
 });
 
 async function splitWithPrevious() {

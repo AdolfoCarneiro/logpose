@@ -5,7 +5,7 @@ import { animate, pop } from "./motion.js";
 import { call } from "./logpose-private.js";
 import { faviconOf } from "./tabs-model.js";
 import { faviconImg } from "./favicon.js";
-import { pinId, drifted, prune, tabOf, pinSnapshot, rekey } from "./pins-model.js";
+import { pinId, drifted, prune, tabOf, forgetNode, pinSnapshot, rekey } from "./pins-model.js";
 import { loadContainers, createContainer, updateContainer, CONTAINER_COLORS, CONTAINER_ICONS, pagesOf, addPage, removePage, updatePage, findPage, toggleGroup, pageIds, restorePages, pageTitle } from "./containers-model.js";
 
 function icon(name) {
@@ -27,6 +27,7 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
   let live = {};
   let renaming = false;
   let pendingRename = null;
+  let here = new Map();
 
   async function save(next) {
     containers = next;
@@ -68,23 +69,22 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
   }
 
   async function open(page) {
-    const tabId = tabOf(live, page.id);
+    const tabId = tabOf(live, page.id, here);
     const tab = tabId != null ? await chrome.tabs.get(tabId).catch(() => null) : null;
-    if (tab) {
-      if (tab.windowId === windowId() && sessionOfTab(tab.id) === session()) await assign(tab.id);
+    if (tab && sessionOfTab(tab.id) === session()) {
       await chrome.tabs.update(tab.id, { active: true });
-      if (tab.windowId !== windowId()) await chrome.windows.update(tab.windowId, { focused: true });
       return;
     }
+    const { [tabId]: _, ...rest } = live;
     const created = await create(page.url, true);
-    await saveLive({ ...live, [created]: page.id });
+    await saveLive({ ...rest, [created]: page.id });
     await assign(created);
     changed();
   }
 
   async function openAll(container) {
     for (const page of pagesOf(container)) {
-      if (tabOf(live, page.id) != null) continue;
+      if (tabOf(live, page.id, here) != null) continue;
       const created = await create(page.url, false);
       live = { ...live, [created]: page.id };
       await assign(created);
@@ -94,7 +94,7 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
   }
 
   async function closeAll(container) {
-    const ids = pagesOf(container).map((p) => tabOf(live, p.id)).filter((id) => id != null);
+    const ids = pagesOf(container).map((p) => tabOf(live, p.id, here)).filter((id) => id != null);
     if (ids.length) await chrome.tabs.remove(ids).catch(() => {});
   }
 
@@ -121,10 +121,7 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
 
   async function forget(page, tab) {
     await save(removePage(containers, page.id));
-    if (tab) {
-      const { [tab.id]: _, ...rest } = live;
-      await saveLive(rest);
-    }
+    await saveLive(forgetNode(live, page.id));
     changed();
   }
 
@@ -207,7 +204,7 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
   }
 
   function groupMenu(container, x, y) {
-    const open = pagesOf(container).filter((p) => tabOf(live, p.id) != null).length;
+    const open = pagesOf(container).filter((p) => tabOf(live, p.id, here) != null).length;
     showMenu([
       { icon: "layers", label: "Abrir todas as páginas", action: () => openAll(container) },
       ...(open ? [{ icon: "x", label: "Fechar as abas do grupo", action: () => closeAll(container) }] : []),
@@ -221,7 +218,7 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
   }
 
   function pageRow(container, page, tabs, activeId) {
-    const tab = tabs.get(tabOf(live, page.id));
+    const tab = tabs.get(tabOf(live, page.id, tabs));
     const li = document.createElement("li");
     li.className = "k-list-item k-state k-type-label tab group-page" + (tab ? "" : " group-page--closed") + (tab && tab.id === activeId ? " k-list-item--active" : "");
     const title = titleOf(page, tab);
@@ -257,8 +254,8 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
 
   function group(container, tabs, activeId) {
     const pages = pagesOf(container);
-    const openTabs = pages.filter((p) => tabs.has(tabOf(live, p.id)));
-    const holdsActive = pages.some((p) => tabOf(live, p.id) === activeId);
+    const openTabs = pages.filter((p) => tabOf(live, p.id, tabs) != null);
+    const holdsActive = pages.some((p) => live[activeId] === p.id);
     const li = document.createElement("li");
     li.className = "group" + (container.collapsed ? " group--collapsed" : "");
     li.style.setProperty("--container-color", container.color);
@@ -305,7 +302,7 @@ export function setupContainerGroups({ section, list, windowId, assign, session,
     };
     head.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); groupMenu(container, e.clientX, e.clientY); };
     li.append(head);
-    const visible = container.collapsed ? pages.filter((p) => tabOf(live, p.id) === activeId) : pages;
+    const visible = container.collapsed ? pages.filter((p) => live[activeId] === p.id) : pages;
     if (visible.length) {
       const body = document.createElement("ul");
       body.className = "group__pages k-list";

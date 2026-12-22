@@ -59,6 +59,12 @@ async function run(match, what, expression, userGesture) {
   }
 }
 
+// o mesmo código em todos os alvos que casam (a barra de cada janela)
+async function runAll(match, expression) {
+  const found = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter(match);
+  return Promise.all(found.map((target) => run((t) => t.id === target.id, target.url, expression)));
+}
+
 const sidebar = (expression) => run((t) => t.url.startsWith(`chrome-extension://${EXT}/sidebar.html`), "barra lateral", expression);
 const worker = (expression) => run((t) => t.type === "service_worker" && t.url.includes(`${EXT}/background.js`), "service worker", expression);
 const page = (prefix, expression, gesture = false) => run((t) => t.type === "page" && t.url.startsWith(prefix), prefix, expression, gesture);
@@ -262,6 +268,54 @@ const TESTS = [
     await sleep(800);
     expect(tabs && tabs.length === 1 && !tabs[0].startsWith("${OTHER}"), `a janela fechou ou não abriu aba nova (${JSON.stringify(tabs)})`);
   }],
+  ["janela anônima: abre na nova aba com busca e sem as fixadas", async () => {
+    await worker(`(async () => {
+      const { pins = {}, spaces } = await chrome.storage.local.get(["pins", "spaces"]);
+      const fixed = { id: "pin-anon", kind: "link", url: "${OTHER}", title: "e2e anônima" };
+      await chrome.storage.local.set({ pins: Object.fromEntries(spaces.spaces.map((s) => [s.id, [...(pins[s.id] ?? []), fixed]])) });
+      return 1;
+    })()`);
+    const win = await worker("chrome.windows.create({ incognito: true, focused: true }).then((w) => w.id)");
+    try {
+      const tabs = () => worker(`chrome.tabs.query({ windowId: ${win} })`);
+      // a barra da janela nova recarrega a nova aba que abriu cedo demais: espera ela assentar
+      await sleep(3500);
+      const [first] = await tabs();
+      expect(first.title === "Nova aba", `a primeira aba não é a nova aba do Log Pose (${first.title})`);
+      // o CDP mostra a nova aba com o endereço dela ou com o virtual (chrome://newtab/)
+      const isNewTab = (t) => t.type === "page" && (t.url.startsWith("chrome://newtab") || t.url.startsWith(`chrome-extension://${EXT}/newtab.html`));
+      const ntp = await run(isNewTab, "nova aba anônima", `({
+        anon: chrome.extension.inIncognitoContext, search: Boolean(document.querySelector("#search-input")?.offsetWidth),
+        tiles: document.querySelectorAll(".tile").length, market: document.getElementById("market").hidden, news: document.getElementById("news").hidden,
+      })`);
+      expect(ntp.anon && ntp.search, `a nova aba anônima está sem busca (${JSON.stringify(ntp)})`);
+      expect(ntp.tiles === 0 && ntp.market && ntp.news, `a nova aba anônima mostra coisa do perfil (${JSON.stringify(ntp)})`);
+      const anonBar = (expression) => runAll((t) => t.url.startsWith(`chrome-extension://${EXT}/sidebar.html`), expression);
+      const bars = await anonBar(`({ anon: document.body.classList.contains("incognito"), pins: document.querySelectorAll("#pins-grid .ess").length })`);
+      const bar = bars.find((b) => b.anon);
+      expect(bar && bar.pins === 0, `a barra anônima mostra fixadas (${JSON.stringify(bars)})`);
+      expect(bars.some((b) => !b.anon && b.pins > 0), "a fixada sumiu da janela normal");
+      xdotool("type", "--delay", "40", "example.net");
+      key("Return");
+      const went = await until(async () => (await tabs())[0].url, (u) => u.includes("example.net"), 6000);
+      expect(went.includes("example.net"), `digitar na nova aba anônima não navegou (${went})`);
+      key("t", "ctrl");
+      xdotool("type", "--delay", "40", "example.org");
+      key("Return");
+      const second = await until(async () => (await tabs()).find((t) => t.active)?.url ?? "", (u) => u.includes("example.org"), 6000);
+      expect(second.includes("example.org"), `digitar logo depois do Ctrl+T na anônima não navegou (${second})`);
+      const kept = await worker("chrome.storage.local.get(null).then((all) => JSON.stringify(all).includes('example.net'))");
+      expect(!kept, "um endereço da janela anônima foi gravado no disco");
+    } finally {
+      await worker(`(async () => {
+        await chrome.windows.remove(${win}).catch(() => {});
+        const { pins } = await chrome.storage.local.get("pins");
+        await chrome.storage.local.set({ pins: Object.fromEntries(Object.entries(pins).map(([s, list]) => [s, list.filter((n) => n.id !== "pin-anon")])) });
+        return 1;
+      })()`);
+      await sleep(800);
+    }
+  }],
   ["o Esc fecha as Configurações e volta pra aba de antes", async () => {
     const before = (await activeTab()).id;
     const settings = await worker(`chrome.tabs.create({ url: "chrome://settings/" }).then((t) => t.id)`);
@@ -308,7 +362,8 @@ const TESTS = [
 
 await prepare();
 let failed = 0;
-for (const [name, test] of TESTS) {
+const only = process.env.LOGPOSE_E2E_ONLY ?? "";
+for (const [name, test] of TESTS.filter(([name]) => name.includes(only))) {
   try {
     await test();
     console.log(`ok   ${name}`);
